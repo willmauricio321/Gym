@@ -1056,8 +1056,23 @@ document.querySelectorAll('.tab-btn').forEach(btn=>btn.addEventListener('click',
 // ════════════════════════════════════════════
 const SND={
   ctx:null,master:null,vol:0.9,
+  silentURL(){ // WAV silencioso: activa la sesión de audio "playback" en iOS (ignora el switch de silencio)
+    if(this._sil)return this._sil;
+    const sr=8000,n=sr/2,buf=new ArrayBuffer(44+n*2),v=new DataView(buf);
+    const w=(o,s)=>{for(let i=0;i<s.length;i++)v.setUint8(o+i,s.charCodeAt(i));};
+    w(0,'RIFF');v.setUint32(4,36+n*2,true);w(8,'WAVE');w(12,'fmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);
+    v.setUint32(24,sr,true);v.setUint32(28,sr*2,true);v.setUint16(32,2,true);v.setUint16(34,16,true);w(36,'data');v.setUint32(40,n*2,true);
+    return this._sil=URL.createObjectURL(new Blob([buf],{type:'audio/wav'}));
+  },
+  unlock(){
+    try{if(navigator.audioSession)navigator.audioSession.type='playback';}catch(e){}
+    try{if(!this._tag){this._tag=new Audio(this.silentURL());this._tag.setAttribute('playsinline','');this._tag.loop=true;this._tag.volume=0.01;}
+      const pr=this._tag.play();if(pr&&pr.catch)pr.catch(()=>{});}catch(e){}
+    try{const c=this.ctx,b=c.createBuffer(1,1,22050),s=c.createBufferSource();s.buffer=b;s.connect(c.destination);s.start(0);}catch(e){}
+  },
   init(){
     if(!this.ctx){
+      try{if(navigator.audioSession)navigator.audioSession.type='playback';}catch(e){}
       const AC=window.AudioContext||window.webkitAudioContext;if(!AC)return null;
       this.ctx=new AC();
       this.comp=this.ctx.createDynamicsCompressor();
@@ -1065,7 +1080,7 @@ const SND={
       this.master=this.ctx.createGain();this.master.gain.value=this.vol;
       this.master.connect(this.comp);this.comp.connect(this.ctx.destination);
     }
-    if(this.ctx.state==='suspended')this.ctx.resume();
+    if(this.ctx.state!=='running'){try{this.ctx.resume();}catch(e){}this.unlock();}
     return this.ctx;
   },
   setVol(v){this.vol=v;if(this.master)this.master.gain.value=v;},
@@ -1313,7 +1328,8 @@ $('btTestClap').addEventListener('click',()=>SND.claps(2));
 $('btStart').addEventListener('click',()=>BT.running?BT.pause():BT.start());
 $('btReset').addEventListener('click',()=>BT.stop());
 $('btSkip').addEventListener('click',()=>BT.skip());
-document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){if(BT.running){BT.lockWake();BT.tick();}if(SND.ctx&&SND.ctx.state==='suspended')SND.ctx.resume();}});
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){if(BT.running){BT.lockWake();BT.tick();}if(SND.ctx&&SND.ctx.state!=='running')SND.ctx.resume();}});
+['touchend','click'].forEach(ev=>document.addEventListener(ev,()=>{if(!SND.ctx||SND.ctx.state!=='running')SND.init();},{passive:true}));
 BT.build();syncCfgUI();BT.render();
 
 // ════════════════════════════════════════════
