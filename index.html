@@ -355,6 +355,13 @@ details.card[open] summary{margin-bottom:12px;}
 
 .bt-warnbar{display:block;width:100%;margin-bottom:10px;padding:12px 14px;border-radius:10px;border:1px solid #ff8c00;background:rgba(255,140,0,.14);color:#ffd8a8;font-size:13px;font-weight:700;text-align:left;cursor:pointer;}
 .bt-warnbar[hidden]{display:none;}
+
+.bt-revive{position:fixed;inset:0;z-index:999;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;
+  background:rgba(8,8,8,.94);border:none;color:#fff;font-size:17px;cursor:pointer;padding:30px;text-align:center;}
+.bt-revive[hidden]{display:none;}
+.bt-revive span{font-size:70px;animation:btwarn .6s ease-in-out infinite alternate;border-radius:50%;}
+.bt-revive b{font-family:'Arial Black',Impact,sans-serif;font-size:38px;color:var(--red);letter-spacing:.04em;}
+.bt-revive small{color:var(--txt2);font-size:13px;margin-top:6px;}
 </style>
 </head>
 <body>
@@ -436,6 +443,7 @@ details.card[open] summary{margin-bottom:12px;}
       <button class="btn ghost" id="btTestBell">🔔 Probar campana</button>
       <button class="btn ghost" id="btTestClap">👏 Probar aviso</button>
     </div>
+    <div class="ai-status" id="btDiag"></div>
   </div>
 
   <div class="card">
@@ -450,6 +458,8 @@ details.card[open] summary{margin-bottom:12px;}
     <p style="margin-top:8px">La pantalla se mantiene encendida mientras corre. Tu música de Spotify sigue sonando y la campana suena encima. <b style="color:var(--txt)">No salgas del timer</b> mientras corre: el iPhone congela las apps web en segundo plano. Para cambiar de canción usa el Centro de control (desliza desde la esquina de arriba a la derecha). El switch de silencio debe estar en sonido.</p>
   </div>
 </div>
+
+<button id="btRevive" class="bt-revive" hidden><span>🔔</span><b>TOCA AQUÍ</b>para reactivar la campana<small>El iPhone apaga el sonido cuando sales a Spotify</small></button>
 
 <!-- ========== NUTRICIÓN ========== -->
 <div class="view" id="view-nutri">
@@ -1348,13 +1358,32 @@ $('btVoice').addEventListener('change',e=>{BT.cfg.voice=e.target.checked;BT.save
 $('btVib').addEventListener('change',e=>{BT.cfg.vib=e.target.checked;BT.save();});
 $('btMix').addEventListener('change',e=>{BT.cfg.mix=SND.mix=e.target.checked;BT.save();SND.unlock();});
 $('btVol').addEventListener('input',e=>{BT.cfg.vol=+e.target.value;SND.setVol(BT.cfg.vol);BT.save();});
-$('btTestBell').addEventListener('click',()=>SND.bells(3));
+$('btTestBell').addEventListener('click',()=>{SND.bells(3);setTimeout(audioDiag,500);});
+function audioDiag(){
+  const el=$('btDiag');if(!el)return;
+  const st=SND.ctx?SND.ctx.state:'sin iniciar',ses=navigator.audioSession?navigator.audioSession.type:'no disponible';
+  const inClaude=/claude\.ai|claudeusercontent|anthropic/i.test(location.hostname)||window.self!==window.top;
+  el.className='ai-status'+(st==='running'?'':' err');
+  el.innerHTML=(st==='running'?'✓ Motor de sonido activo':'✗ El iPhone bloqueó el motor de sonido')+` · estado: ${esc(st)} · sesión: ${esc(ses)}`+
+    (inClaude?'<br>Estás dentro de la app de Claude: ahí Spotify le quita el sonido a la página. Usa tu app de GitHub.':'');
+}
 $('btTestClap').addEventListener('click',()=>SND.claps(2));
 $('btStart').addEventListener('click',()=>BT.running?BT.pause():BT.start());
 $('btReset').addEventListener('click',()=>BT.stop());
 $('btSkip').addEventListener('click',()=>BT.skip());
 function audioWarn(on){const w=$('btAudioWarn');if(w)w.hidden=!on;}
-document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){if(BT.running){BT.lockWake();BT.tick();}SND.revive();}});
+let hiddenAt=0;
+document.addEventListener('visibilitychange',()=>{
+  if(document.visibilityState==='hidden'){hiddenAt=Date.now();return;}
+  if(BT.running){BT.lockWake();BT.tick();}
+  // Volviste de Spotify u otra app: iOS dejó el sonido muerto → pedir 1 toque para reconstruirlo
+  if(SND.ctx&&Date.now()-hiddenAt>1500)$('btRevive').hidden=false;
+  SND.revive();
+});
+$('btRevive').addEventListener('click',()=>{
+  SND.rebuild();
+  setTimeout(()=>{SND.bell();$('btRevive').hidden=true;audioWarn(false);},150);
+});
 window.addEventListener('pageshow',()=>SND.revive());
 ['touchend','click'].forEach(ev=>document.addEventListener(ev,()=>{
   if(!SND.ctx){SND.init();return;}
