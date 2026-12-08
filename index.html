@@ -352,6 +352,9 @@ details.card[open] summary{margin-bottom:12px;}
 .meal-item .mk{font-weight:900;font-size:14px;}
 .meal-item .del{background:none;border:none;color:var(--txt3);font-size:17px;cursor:pointer;padding:4px;}
 .empty{color:var(--txt3);font-size:12.5px;padding:6px 2px;}
+
+.bt-warnbar{display:block;width:100%;margin-bottom:10px;padding:12px 14px;border-radius:10px;border:1px solid #ff8c00;background:rgba(255,140,0,.14);color:#ffd8a8;font-size:13px;font-weight:700;text-align:left;cursor:pointer;}
+.bt-warnbar[hidden]{display:none;}
 </style>
 </head>
 <body>
@@ -393,6 +396,7 @@ details.card[open] summary{margin-bottom:12px;}
 
 <!-- ========== BOX TIMER ========== -->
 <div class="view" id="view-timer">
+  <button class="bt-warnbar" id="btAudioWarn" hidden>🔊 El iPhone pausó el sonido del timer. <b>Toca aquí</b> para reactivarlo.</button>
   <div class="bt-screen" id="btScreen" data-phase="idle">
     <div class="bt-preset" id="btName">Boxeo amateur</div>
     <div class="bt-phase" id="btPhase">LISTO</div>
@@ -424,6 +428,7 @@ details.card[open] summary{margin-bottom:12px;}
       <div class="opt-row"><span>Combos como</span>
         <select id="btSay"><option value="num">Números (1-2-3)</option><option value="name">Nombres (jab, cross…)</option></select></div>
       <div class="opt-row"><span>Voz del coach (round, descanso, 10 s)</span><label class="switch"><input type="checkbox" id="btVoice"><span></span></label></div>
+      <div class="opt-row"><span>Mezclar con mi música (Spotify)<br><small style="color:var(--txt3)">Apágalo solo si quieres que suene con el iPhone en silencio (pausa la música)</small></span><label class="switch"><input type="checkbox" id="btMix"><span></span></label></div>
       <div class="opt-row"><span>Vibración</span><label class="switch"><input type="checkbox" id="btVib"><span></span></label></div>
       <div class="opt-row"><span>Volumen</span><input type="range" id="btVol" min="0.1" max="1" step="0.05"></div>
     </div>
@@ -442,7 +447,7 @@ details.card[open] summary{margin-bottom:12px;}
       <li><b style="color:var(--txt)">Fin de round:</b> 3 campanazos + "Descanso"</li>
       <li><b style="color:var(--txt)">Descanso:</b> aviso a los 10 s y pitidos al final</li>
     </ul>
-    <p style="margin-top:8px">La pantalla se mantiene encendida mientras corre. En iPhone, quita el modo silencio (switch lateral) o no sonará la campana.</p>
+    <p style="margin-top:8px">La pantalla se mantiene encendida mientras corre. Tu música de Spotify sigue sonando y la campana suena encima. <b style="color:var(--txt)">No salgas del timer</b> mientras corre: el iPhone congela las apps web en segundo plano. Para cambiar de canción usa el Centro de control (desliza desde la esquina de arriba a la derecha). El switch de silencio debe estar en sonido.</p>
   </div>
 </div>
 
@@ -1064,15 +1069,19 @@ const SND={
     v.setUint32(24,sr,true);v.setUint32(28,sr*2,true);v.setUint16(32,2,true);v.setUint16(34,16,true);w(36,'data');v.setUint32(40,n*2,true);
     return this._sil=URL.createObjectURL(new Blob([buf],{type:'audio/wav'}));
   },
+  mix:true, // true = suena encima de Spotify/música (respeta el switch de silencio)
+  session(){try{if(navigator.audioSession)navigator.audioSession.type=this.mix?'ambient':'playback';}catch(e){}},
   unlock(){
-    try{if(navigator.audioSession)navigator.audioSession.type='playback';}catch(e){}
-    try{if(!this._tag){this._tag=new Audio(this.silentURL());this._tag.setAttribute('playsinline','');this._tag.loop=true;this._tag.volume=0.01;}
-      const pr=this._tag.play();if(pr&&pr.catch)pr.catch(()=>{});}catch(e){}
+    this.session();
+    if(!this.mix){ // solo en modo "sonar en silencio": esto pausa la música del iPhone
+      try{if(!this._tag){this._tag=new Audio(this.silentURL());this._tag.setAttribute('playsinline','');this._tag.loop=true;this._tag.volume=0.01;}
+        const pr=this._tag.play();if(pr&&pr.catch)pr.catch(()=>{});}catch(e){}
+    }else if(this._tag){try{this._tag.pause();}catch(e){}}
     try{const c=this.ctx,b=c.createBuffer(1,1,22050),s=c.createBufferSource();s.buffer=b;s.connect(c.destination);s.start(0);}catch(e){}
   },
   init(){
     if(!this.ctx){
-      try{if(navigator.audioSession)navigator.audioSession.type='playback';}catch(e){}
+      this.session();
       const AC=window.AudioContext||window.webkitAudioContext;if(!AC)return null;
       this.ctx=new AC();
       this.comp=this.ctx.createDynamicsCompressor();
@@ -1080,8 +1089,21 @@ const SND={
       this.master=this.ctx.createGain();this.master.gain.value=this.vol;
       this.master.connect(this.comp);this.comp.connect(this.ctx.destination);
     }
+    if(this.ctx.state==='closed'){this.ctx=null;return this.init();}
     if(this.ctx.state!=='running'){try{this.ctx.resume();}catch(e){}this.unlock();}
     return this.ctx;
+  },
+  // Al volver de Spotify: si iOS dejó el audio dormido, se recrea en el siguiente toque
+  revive(){
+    if(!this.ctx)return;
+    if(this.ctx.state==='running'){audioWarn(false);return;}
+    try{this.ctx.resume();}catch(e){}
+    setTimeout(()=>{if(this.ctx&&this.ctx.state!=='running')audioWarn(true);else audioWarn(false);},400);
+  },
+  rebuild(){
+    try{this.ctx&&this.ctx.close();}catch(e){}
+    this.ctx=null;this.init();
+    setTimeout(()=>{if(this.ctx&&this.ctx.state==='running'){audioWarn(false);}},300);
   },
   setVol(v){this.vol=v;if(this.master)this.master.gain.value=v;},
   noise(dur){
@@ -1170,7 +1192,7 @@ const BT_PRESETS=[
 ];
 
 const BT={
-  cfg:Object.assign({name:'Boxeo amateur',rounds:3,work:180,rest:60,prep:10,warn:10,combos:'off',every:7,say:'num',voice:true,vib:true,vol:.9},LS.get('bt_cfg',{})),
+  cfg:Object.assign({name:'Boxeo amateur',rounds:3,work:180,rest:60,prep:10,warn:10,combos:'off',every:7,say:'num',voice:true,vib:true,vol:.9,mix:true},LS.get('bt_cfg',{})),
   phases:[],idx:0,endAt:0,remain:0,running:false,lastSec:null,nextCombo:0,wake:null,raf:null,iv:null,
   save(){LS.set('bt_cfg',this.cfg);},
   build(){
@@ -1217,7 +1239,9 @@ const BT={
   tick(){
     if(!this.running)return;
     const now=performance.now();
-    while(this.running&&now>=this.endAt){this.advance(this.endAt);}
+    const late=now-this.endAt>1500;let jumped=0;
+    while(this.running&&now>=this.endAt){this.advance(this.endAt,late);jumped++;}
+    if(late&&jumped&&this.running)this.onEnter(false);
     if(!this.running)return;
     this.remain=this.endAt-now;
     const s=Math.ceil(this.remain/1000);
@@ -1225,12 +1249,12 @@ const BT={
     if(this.ph.t==='work'&&this.cfg.combos!=='off'&&now>=this.nextCombo&&s>4)this.callCombo(now);
     this.render();
   },
-  advance(at){
+  advance(at,quiet){
     this.idx++;
     if(this.idx>=this.phases.length)this.idx=this.phases.length-1;
     const p=this.ph;
     this.endAt=at+p.d*1000;this.remain=p.d*1000;this.lastSec=null;
-    this.onEnter(false);
+    if(!quiet||p.t==='done')this.onEnter(false);
     if(p.t==='done'){this.running=false;clearInterval(this.iv);this.iv=null;this.releaseWake();}
   },
   vib(p){if(this.cfg.vib&&navigator.vibrate)navigator.vibrate(p);},
@@ -1305,7 +1329,7 @@ function syncCfgUI(){
   $('btSteppers').innerHTML=STEPPERS.map(s=>`<div class="stp"><div class="lbl">${s.lbl}</div><div class="row">
     <button data-k="${s.k}" data-d="-1">−</button><span class="v">${s.fmt(c[s.k])}</span><button data-k="${s.k}" data-d="1">+</button></div></div>`).join('');
   $('btCombos').value=c.combos;$('btEvery').value=String(c.every);$('btSay').value=c.say;
-  $('btVoice').checked=c.voice;$('btVib').checked=c.vib;$('btVol').value=c.vol;SND.setVol(c.vol);
+  $('btVoice').checked=c.voice;$('btMix').checked=c.mix;SND.mix=c.mix;$('btVib').checked=c.vib;$('btVol').value=c.vol;SND.setVol(c.vol);
   $('btPresets').innerHTML=BT_PRESETS.map((p,i)=>`<button class="chip ${p.name===c.name?'active':''}" data-i="${i}"><b>${p.name}</b> · ${p.rounds}×${BT.fmt(p.work*1000)}</button>`).join('');
 }
 $('btSteppers').addEventListener('click',e=>{
@@ -1322,14 +1346,21 @@ $('btPresets').addEventListener('click',e=>{const b=e.target.closest('.chip');if
   const k={btCombos:'combos',btEvery:'every',btSay:'say'}[id];BT.cfg[k]=e.target.value;BT.save();BT.render();}));
 $('btVoice').addEventListener('change',e=>{BT.cfg.voice=e.target.checked;BT.save();});
 $('btVib').addEventListener('change',e=>{BT.cfg.vib=e.target.checked;BT.save();});
+$('btMix').addEventListener('change',e=>{BT.cfg.mix=SND.mix=e.target.checked;BT.save();SND.unlock();});
 $('btVol').addEventListener('input',e=>{BT.cfg.vol=+e.target.value;SND.setVol(BT.cfg.vol);BT.save();});
 $('btTestBell').addEventListener('click',()=>SND.bells(3));
 $('btTestClap').addEventListener('click',()=>SND.claps(2));
 $('btStart').addEventListener('click',()=>BT.running?BT.pause():BT.start());
 $('btReset').addEventListener('click',()=>BT.stop());
 $('btSkip').addEventListener('click',()=>BT.skip());
-document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){if(BT.running){BT.lockWake();BT.tick();}if(SND.ctx&&SND.ctx.state!=='running')SND.ctx.resume();}});
-['touchend','click'].forEach(ev=>document.addEventListener(ev,()=>{if(!SND.ctx||SND.ctx.state!=='running')SND.init();},{passive:true}));
+function audioWarn(on){const w=$('btAudioWarn');if(w)w.hidden=!on;}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){if(BT.running){BT.lockWake();BT.tick();}SND.revive();}});
+window.addEventListener('pageshow',()=>SND.revive());
+['touchend','click'].forEach(ev=>document.addEventListener(ev,()=>{
+  if(!SND.ctx){SND.init();return;}
+  if(SND.ctx.state!=='running'){SND.init();setTimeout(()=>{if(SND.ctx&&SND.ctx.state!=='running')SND.rebuild();else audioWarn(false);},250);}
+},{passive:true}));
+$('btAudioWarn').addEventListener('click',()=>{SND.rebuild();SND.beep(880,.1);});
 BT.build();syncCfgUI();BT.render();
 
 // ════════════════════════════════════════════
